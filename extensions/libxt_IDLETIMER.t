@@ -1,3 +1,5 @@
+# IDLETIMER keeps global state, kernel may reject it outside init_net
+# requires: init_net
 :INPUT,FORWARD,OUTPUT
 -j IDLETIMER --timeout;;FAIL
 -j IDLETIMER --timeout 42;;FAIL

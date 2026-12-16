@@ -33,6 +33,8 @@ EXTENSIONS_PATH = "extensions"
 TESTS_PATH = os.path.join(os.path.dirname(sys.argv[0]), "extensions")
 LOGFILE="/tmp/iptables-test.log"
 log_file = None
+# true if we run in a network namespace spawned by spawn_netns()
+own_netns = False
 
 STDOUT_IS_TTY = sys.stdout.isatty()
 STDERR_IS_TTY = sys.stderr.isatty()
@@ -41,6 +43,7 @@ def maybe_colored(color, text, isatty):
     terminal_sequences = {
         'green': '\033[92m',
         'red': '\033[91m',
+        'yellow': '\033[93m',
     }
 
     return (
@@ -507,6 +510,15 @@ def _run_test_file(iptables, filename, netns, suffix):
     f.close()
     return tests, passed
 
+def requires_init_net(filename):
+    '''
+    Return true if test file contains a '# requires: init_net' line.
+
+    :param filename: test file to inspect
+    '''
+    with open(filename) as f:
+        return any(line.strip() == "# requires: init_net" for line in f)
+
 def run_test_file(filename, netns):
     '''
     Runs a test file
@@ -518,6 +530,11 @@ def run_test_file(filename, netns):
     # if this is not a test file, skip.
     #
     if not filename.endswith(".t"):
+        return 0, 0
+
+    if requires_init_net(filename) and (netns or own_netns):
+        print(filename + ": " + maybe_colored('yellow', "SKIP", STDOUT_IS_TTY) +
+              " (requires init_net)")
         return 0, 0
 
     if "libipt_" in filename:
@@ -589,7 +606,7 @@ def spawn_netns():
 
     # sledgehammer style:
     # - call ourselves prefixed by 'unshare -n' if found
-    # - pass extra --no-netns parameter to avoid another recursion
+    # - pass extra --in-netns parameter to avoid another recursion
     try:
         import shutil
 
@@ -597,7 +614,7 @@ def spawn_netns():
         if unshare is None:
             return False
 
-        sys.argv.append("--no-netns")
+        sys.argv.append("--in-netns")
         os.execv(unshare, [unshare, "-n", sys.executable] + sys.argv)
     except:
         pass
@@ -625,6 +642,9 @@ def main():
                         help='Test netnamespace path')
     parser.add_argument('--no-netns', action='store_true',
                         help='Do not run testsuite in own network namespace')
+    parser.add_argument('--in-netns', action='store_true',
+                        help='Already running in a dedicated network '
+                             'namespace, do not create another one')
     args = parser.parse_args()
 
     #
@@ -646,9 +666,13 @@ def main():
         print("You need to be root to run this, sorry", file=sys.stderr)
         return 77
 
-    if not args.netns and not args.no_netns and not spawn_netns():
-        print("Cannot run in own namespace, connectivity might break",
-              file=sys.stderr)
+    global own_netns
+    own_netns = args.in_netns
+    if not (args.netns or args.no_netns or own_netns):
+        own_netns = spawn_netns()
+        if not own_netns:
+            print("Cannot run in own namespace, connectivity might break",
+                  file=sys.stderr)
 
     if not args.host:
         os.putenv("XTABLES_LIBDIR", os.path.abspath(EXTENSIONS_PATH))
